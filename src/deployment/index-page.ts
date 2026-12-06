@@ -228,7 +228,7 @@ ${DIRPLOY_INDEX_MARKER}
 		* { box-sizing: border-box; }
 		body {
 			margin: 0;
-			padding: 1.75rem 1.25rem 2.5rem;
+			padding: 0 1.25rem 2.5rem;
 			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 			background: var(--bg);
 			color: var(--fg);
@@ -243,8 +243,10 @@ ${DIRPLOY_INDEX_MARKER}
 			top: 0;
 			z-index: 10;
 			background: var(--bg);
-			padding: 0.75rem 0;
-			margin-bottom: 0.25rem;
+			padding: 2rem 0 0.75rem;
+		}
+		.search-input-wrap {
+			position: relative;
 		}
 		.search-icon {
 			position: absolute;
@@ -328,8 +330,10 @@ ${DIRPLOY_INDEX_MARKER}
 <body>
 	<main>
 		<div class="search-box">
-			${SEARCH_ICON_SVG}
-			<input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="Filter">
+			<div class="search-input-wrap">
+				${SEARCH_ICON_SVG}
+				<input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="Filter">
+			</div>
 		</div>
 		<ul>
 ${listItems}
