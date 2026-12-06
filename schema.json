@@ -62,7 +62,7 @@
 		"index": {
 			"type": "boolean",
 			"description": "Generate an index.html page at the repository root listing all available paths",
-			"default": false
+			"default": true
 		},
 		"ssh": {
 			"type": "boolean",

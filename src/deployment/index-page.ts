@@ -117,7 +117,8 @@ async function resolveFaviconForPath(
 
 /**
  * Discovers top-level deployed site directories inside a target repository root.
- * Hidden files/directories (such as `.git`) and empty directories are ignored.
+ * Hidden files/directories (such as `.git`), empty directories, and directories
+ * containing a `.noindex` marker file are ignored.
  */
 export async function discoverDeployedPaths(repositoryRoot: string): Promise<string[]> {
 	const entries = await fs.readdir(repositoryRoot, { withFileTypes: true })
@@ -125,7 +126,11 @@ export async function discoverDeployedPaths(repositoryRoot: string): Promise<str
 
 	const discovered: string[] = []
 	for (const dir of topDirs) {
-		if (await hasNonHiddenFiles(path.join(repositoryRoot, dir.name))) {
+		const dirPath = path.join(repositoryRoot, dir.name)
+		if (await fileExists(path.join(dirPath, '.noindex'))) {
+			continue
+		}
+		if (await hasNonHiddenFiles(dirPath)) {
 			discovered.push(dir.name)
 		}
 	}
@@ -223,7 +228,7 @@ ${DIRPLOY_INDEX_MARKER}
 		* { box-sizing: border-box; }
 		body {
 			margin: 0;
-			padding: 2.5rem 1.25rem;
+			padding: 1.75rem 1.25rem 2.5rem;
 			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 			background: var(--bg);
 			color: var(--fg);
@@ -234,8 +239,12 @@ ${DIRPLOY_INDEX_MARKER}
 			margin: 0 auto;
 		}
 		.search-box {
-			position: relative;
-			margin-bottom: 1rem;
+			position: sticky;
+			top: 0;
+			z-index: 10;
+			background: var(--bg);
+			padding: 0.75rem 0;
+			margin-bottom: 0.25rem;
 		}
 		.search-icon {
 			position: absolute;

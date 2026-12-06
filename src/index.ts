@@ -10,6 +10,9 @@ export {
 	type DeploymentOptions,
 	type DeploymentResult,
 	deploy,
+	type RebuildIndexOptions,
+	type RebuildIndexResult,
+	rebuildIndex,
 } from './deployment/deploy.js'
 export {
 	discoverDeployedPaths,

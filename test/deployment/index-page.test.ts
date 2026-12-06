@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { deploy } from '../../src/deployment/deploy.js'
+import { deploy, rebuildIndex } from '../../src/deployment/deploy.js'
 import {
 	DIRPLOY_INDEX_MARKER,
 	discoverDeployedPaths,
@@ -24,30 +24,23 @@ describe('index page generation', () => {
 	})
 
 	describe('discoverDeployedPaths', () => {
-		it('discovers top-level sites and ignores their internal subdirectories', async () => {
+		it('discovers top-level sites and ignores hidden, empty, and .noindex directories', async () => {
 			await fs.mkdir(path.join(tempDir, '.git', 'objects'), { recursive: true })
 			await fs.mkdir(path.join(tempDir, 'my-app', 'assets'), { recursive: true })
-			await fs.mkdir(path.join(tempDir, 'my-app', 'about'), { recursive: true })
 			await fs.mkdir(path.join(tempDir, 'docs'), { recursive: true })
+			await fs.mkdir(path.join(tempDir, 'private-app'), { recursive: true })
+			await fs.mkdir(path.join(tempDir, 'empty-dir'), { recursive: true })
 
 			await fs.writeFile(path.join(tempDir, 'my-app', 'index.html'), '<h1>App</h1>')
 			await fs.writeFile(path.join(tempDir, 'my-app', 'assets', 'app.js'), '')
-			await fs.writeFile(path.join(tempDir, 'my-app', 'about', 'index.html'), '<h1>About</h1>')
 			await fs.writeFile(path.join(tempDir, 'docs', 'index.html'), '<h1>Docs</h1>')
+			await fs.writeFile(path.join(tempDir, 'private-app', 'index.html'), '<h1>Private</h1>')
+			await fs.writeFile(path.join(tempDir, 'private-app', '.noindex'), '')
 			await fs.writeFile(path.join(tempDir, 'index.html'), '<h1>Old Root</h1>')
 			await fs.writeFile(path.join(tempDir, '.nojekyll'), '')
 
 			const paths = await discoverDeployedPaths(tempDir)
 			expect(paths).toEqual(['docs', 'my-app'])
-		})
-
-		it('discovers only level-1 directories with files and ignores nested paths, hidden, and empty directories', async () => {
-			await fs.mkdir(path.join(tempDir, 'apps', 'frontend'), { recursive: true })
-			await fs.mkdir(path.join(tempDir, 'empty-dir'), { recursive: true })
-			await fs.writeFile(path.join(tempDir, 'apps', 'frontend', 'index.html'), '<h1>FE</h1>')
-
-			const paths = await discoverDeployedPaths(tempDir)
-			expect(paths).toEqual(['apps'])
 		})
 	})
 
@@ -88,6 +81,7 @@ describe('index page generation', () => {
 				{ title: 'User <Site> & Docs' },
 			)
 
+			expect(html).toContain(DIRPLOY_INDEX_MARKER)
 			expect(html).toContain('<title>User &lt;Site&gt; &amp; Docs</title>')
 			expect(html).not.toContain('<h1>')
 			expect(html).not.toContain('Available paths')
@@ -108,7 +102,7 @@ describe('index page generation', () => {
 	})
 
 	describe('deploy integration', () => {
-		it('generates root index.html listing all available paths with favicons when index option is true', async () => {
+		it('generates root index.html by default listing all available paths with favicons', async () => {
 			const sourceDir = path.join(tempDir, 'dist')
 			await fs.mkdir(sourceDir, { recursive: true })
 			await fs.writeFile(
@@ -141,7 +135,6 @@ describe('index page generation', () => {
 				sourceDirectory: sourceDir,
 				repository: 'testuser/testuser.github.io',
 				destinationPath: 'new-app',
-				index: true,
 				gitClient: mockGit,
 			})
 
@@ -151,13 +144,60 @@ describe('index page generation', () => {
 			expect(generatedRootIndex).toContain('src="./new-app/icon.png"')
 		})
 
-		it('does not create or modify root index.html when index option is omitted or false', async () => {
+		it('writes .noindex and excludes path from dirploy-managed index when index is false', async () => {
+			const sourceDir = path.join(tempDir, 'dist')
+			await fs.mkdir(sourceDir, { recursive: true })
+			await fs.writeFile(path.join(sourceDir, 'index.html'), '<h1>Hidden App</h1>')
+
+			let clonedRoot = ''
+			let hasNoindex = false
+			let rootIndexContent = ''
+
+			const mockGit: GitClient = {
+				async clone(_repo, dest) {
+					clonedRoot = dest
+					await fs.mkdir(path.join(dest, 'public-app'), { recursive: true })
+					await fs.writeFile(path.join(dest, 'public-app', 'index.html'), '<h1>Public</h1>')
+					await fs.writeFile(
+						path.join(dest, 'index.html'),
+						`<!DOCTYPE html>\n${DIRPLOY_INDEX_MARKER}\n<html></html>`,
+					)
+				},
+				async add() {
+					hasNoindex = await fs
+						.stat(path.join(clonedRoot, 'hidden-app', '.noindex'))
+						.then(() => true)
+						.catch(() => false)
+					rootIndexContent = await fs.readFile(path.join(clonedRoot, 'index.html'), 'utf-8')
+				},
+				async commit() {},
+				async push() {},
+				async status(): Promise<GitStatus> {
+					return { changed: true, addedFiles: 2, updatedFiles: 1, removedFiles: 0 }
+				},
+			}
+
+			await deploy({
+				sourceDirectory: sourceDir,
+				repository: 'testuser/testuser.github.io',
+				destinationPath: 'hidden-app',
+				index: false,
+				gitClient: mockGit,
+			})
+
+			expect(hasNoindex).toBe(true)
+			expect(rootIndexContent).toContain('href="./public-app/"')
+			expect(rootIndexContent).not.toContain('href="./hidden-app/"')
+		})
+
+		it('warns and preserves custom root index.html when force is not set', async () => {
 			const sourceDir = path.join(tempDir, 'dist')
 			await fs.mkdir(sourceDir, { recursive: true })
 			await fs.writeFile(path.join(sourceDir, 'index.html'), '<h1>New App</h1>')
 
 			let clonedRoot = ''
 			let rootIndexContent = ''
+			const warnings: string[] = []
 
 			const mockGit: GitClient = {
 				async clone(_repo, dest) {
@@ -179,37 +219,11 @@ describe('index page generation', () => {
 				repository: 'testuser/testuser.github.io',
 				destinationPath: 'new-app',
 				gitClient: mockGit,
+				onWarning: (w) => warnings.push(w),
 			})
 
 			expect(rootIndexContent).toBe('<h1>Custom Root</h1>')
-		})
-
-		it('throws DirployError when a custom root index.html exists and force is not set', async () => {
-			const sourceDir = path.join(tempDir, 'dist')
-			await fs.mkdir(sourceDir, { recursive: true })
-			await fs.writeFile(path.join(sourceDir, 'index.html'), '<h1>New App</h1>')
-
-			const mockGit: GitClient = {
-				async clone(_repo, dest) {
-					await fs.writeFile(path.join(dest, 'index.html'), '<h1>Custom Root</h1>')
-				},
-				async add() {},
-				async commit() {},
-				async push() {},
-				async status(): Promise<GitStatus> {
-					return { changed: true, addedFiles: 1, updatedFiles: 0, removedFiles: 0 }
-				},
-			}
-
-			await expect(
-				deploy({
-					sourceDirectory: sourceDir,
-					repository: 'testuser/testuser.github.io',
-					destinationPath: 'new-app',
-					index: true,
-					gitClient: mockGit,
-				}),
-			).rejects.toThrow(DirployError)
+			expect(warnings.some((w) => w.includes('custom index.html'))).toBe(true)
 		})
 
 		it('overwrites custom root index.html with warning when force is true', async () => {
@@ -240,7 +254,6 @@ describe('index page generation', () => {
 				sourceDirectory: sourceDir,
 				repository: 'testuser/testuser.github.io',
 				destinationPath: 'new-app',
-				index: true,
 				force: true,
 				gitClient: mockGit,
 				onWarning: (w) => warnings.push(w),
@@ -250,22 +263,18 @@ describe('index page generation', () => {
 			expect(generatedRootIndex).toContain(DIRPLOY_INDEX_MARKER)
 			expect(generatedRootIndex).toContain('href="./new-app/"')
 		})
+	})
 
-		it('updates an existing dirploy-generated root index.html without requiring force', async () => {
-			const sourceDir = path.join(tempDir, 'dist')
-			await fs.mkdir(sourceDir, { recursive: true })
-			await fs.writeFile(path.join(sourceDir, 'index.html'), '<h1>New App</h1>')
-
+	describe('rebuildIndex', () => {
+		it('regenerates root index.html without a source directory', async () => {
 			let clonedRoot = ''
 			let generatedRootIndex = ''
 
 			const mockGit: GitClient = {
 				async clone(_repo, dest) {
 					clonedRoot = dest
-					await fs.writeFile(
-						path.join(dest, 'index.html'),
-						`<!DOCTYPE html>\n${DIRPLOY_INDEX_MARKER}\n<html></html>`,
-					)
+					await fs.mkdir(path.join(dest, 'site-a'), { recursive: true })
+					await fs.writeFile(path.join(dest, 'site-a', 'index.html'), '<h1>A</h1>')
 				},
 				async add() {
 					generatedRootIndex = await fs.readFile(path.join(clonedRoot, 'index.html'), 'utf-8')
@@ -273,20 +282,39 @@ describe('index page generation', () => {
 				async commit() {},
 				async push() {},
 				async status(): Promise<GitStatus> {
-					return { changed: true, addedFiles: 1, updatedFiles: 1, removedFiles: 0 }
+					return { changed: true, addedFiles: 1, updatedFiles: 0, removedFiles: 0 }
 				},
 			}
 
-			await deploy({
-				sourceDirectory: sourceDir,
+			const result = await rebuildIndex({
 				repository: 'testuser/testuser.github.io',
-				destinationPath: 'new-app',
-				index: true,
 				gitClient: mockGit,
 			})
 
-			expect(generatedRootIndex).toContain(DIRPLOY_INDEX_MARKER)
-			expect(generatedRootIndex).toContain('href="./new-app/"')
+			expect(result.changed).toBe(true)
+			expect(result.url).toBe('https://testuser.github.io/')
+			expect(generatedRootIndex).toContain('href="./site-a/"')
+		})
+
+		it('throws DirployError when custom root index.html exists without force', async () => {
+			const mockGit: GitClient = {
+				async clone(_repo, dest) {
+					await fs.writeFile(path.join(dest, 'index.html'), '<h1>Custom</h1>')
+				},
+				async add() {},
+				async commit() {},
+				async push() {},
+				async status(): Promise<GitStatus> {
+					return { changed: false, addedFiles: 0, updatedFiles: 0, removedFiles: 0 }
+				},
+			}
+
+			await expect(
+				rebuildIndex({
+					repository: 'testuser/testuser.github.io',
+					gitClient: mockGit,
+				}),
+			).rejects.toThrow(DirployError)
 		})
 	})
 })

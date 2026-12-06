@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { loadConfig } from '../config/config-loader.js'
-import { deploy } from '../deployment/deploy.js'
+import { deploy, rebuildIndex } from '../deployment/deploy.js'
 import {
 	resolveDestinationPath,
 	resolveOwner,
@@ -35,11 +35,13 @@ export const VERSION = getPackageVersion()
 
 export const HELP_TEXT = `Usage: dirploy [options] [source]
        dirploy init [options]
+       dirploy index [options]
 
 Publish static build artifacts from any private or public GitHub repository into an isolated directory of your github.io user site.
 
 Commands:
   init                       Create a dirploy.config.json configuration file
+  index                      Regenerate the root index.html listing all available paths
 
 Arguments:
   source                     Static directory to publish (default: ./dist)
@@ -54,8 +56,8 @@ Options:
   --domain, --cname <domain> Custom domain for public site URL
   --exclude <patterns>       Comma-separated patterns to exclude from deployment
   --no-clean                 Do not remove existing files in destination directory
-  --nojekyll                 Create .nojekyll at repository root if missing
-  --index                    Generate an index.html at repository root listing all paths
+  --no-jekyll                Create .nojekyll at repository root if missing
+  --no-index                 Exclude this path from the generated root index.html
   --ssh                      Use SSH protocol (git@github.com) for Git operations
   --no-ssh                   Use HTTPS protocol instead of SSH
   --dry-run                  Calculate and display deployment without modifying destination
@@ -82,7 +84,9 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 		'no-clean'?: boolean
 		exclude?: string
 		nojekyll?: boolean
+		'no-jekyll'?: boolean
 		index?: boolean
+		'no-index'?: boolean
 		ssh?: boolean
 		'no-ssh'?: boolean
 		'dry-run'?: boolean
@@ -107,7 +111,9 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 				'no-clean': { type: 'boolean' },
 				exclude: { type: 'string' },
 				nojekyll: { type: 'boolean' },
+				'no-jekyll': { type: 'boolean' },
 				index: { type: 'boolean' },
+				'no-index': { type: 'boolean' },
 				ssh: { type: 'boolean' },
 				'no-ssh': { type: 'boolean' },
 				'dry-run': { type: 'boolean' },
@@ -172,15 +178,73 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 			owner,
 		})
 
+		const commitMessage = values.message || config?.message
+		const localRepo = values['local-repo'] || config?.localRepo
+		const domain = values.domain || values.cname || config?.domain || config?.cname
+
+		let ssh: boolean | undefined
+		if (values['no-ssh']) {
+			ssh = false
+		} else if (values.ssh !== undefined) {
+			ssh = Boolean(values.ssh)
+		} else if (config?.ssh !== undefined) {
+			ssh = config.ssh
+		}
+
+		if (positionals[0] === 'index') {
+			if (!values['dry-run']) {
+				printHeader()
+				console.log(`Repository:  ${repository}`)
+				console.log(`Branch:      ${branch}\n`)
+			}
+
+			const indexResult = await rebuildIndex({
+				repository,
+				branch,
+				commitMessage,
+				localRepo,
+				domain,
+				ssh,
+				force: Boolean(values.force),
+				dryRun: Boolean(values['dry-run']),
+				onWarning: (warning) => {
+					printWarning(warning)
+				},
+				onProgress: (step) => {
+					if (step === 'committing') {
+						console.log('Creating commit...')
+					} else if (step === 'pushing') {
+						console.log('Pushing changes...')
+					} else if (step === 'retrying') {
+						console.log('Remote updated during push. Retrying...')
+					}
+				},
+			})
+
+			if (values['dry-run']) {
+				console.log(`Repository:  ${indexResult.repository}`)
+				console.log(`Branch:      ${indexResult.branch}\n`)
+				console.log(`Files to add:    ${indexResult.addedFiles}`)
+				console.log(`Files to update: ${indexResult.updatedFiles}`)
+				console.log(`Files to remove: ${indexResult.removedFiles}\n`)
+				console.log('No changes were made.')
+				return 0
+			}
+
+			if (!indexResult.changed) {
+				printNoChanges()
+				return 0
+			}
+
+			printSuccess(indexResult.url)
+			return 0
+		}
+
 		const destinationPath = await resolveDestinationPath({
 			explicitPath: values.path,
 			configPath: config?.path,
 			dir: cwd,
 		})
-
-		const commitMessage = values.message || config?.message
-		const localRepo = values['local-repo'] || config?.localRepo
-		const domain = values.domain || values.cname || config?.domain || config?.cname
 
 		let clean = true
 		if (values['no-clean']) {
@@ -202,16 +266,15 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 			}
 		}
 
-		const nojekyll = values.nojekyll ?? config?.nojekyll ?? false
-		const index = values.index ?? config?.index ?? false
+		const nojekyll = values['no-jekyll'] ?? values.nojekyll ?? config?.nojekyll ?? false
 
-		let ssh: boolean | undefined
-		if (values['no-ssh']) {
-			ssh = false
-		} else if (values.ssh !== undefined) {
-			ssh = Boolean(values.ssh)
-		} else if (config?.ssh !== undefined) {
-			ssh = config.ssh
+		let index = true
+		if (values['no-index']) {
+			index = false
+		} else if (values.index !== undefined) {
+			index = Boolean(values.index)
+		} else if (config?.index !== undefined) {
+			index = config.index
 		}
 
 		if (!values['dry-run']) {

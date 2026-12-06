@@ -119,11 +119,10 @@ export function buildSiteUrl(
 	customDomain?: string,
 ): string {
 	const normalizedPath = destinationPath.replace(/^\/+|\/+$/g, '')
-	if (customDomain) {
-		const cleanDomain = customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '')
-		return `https://${cleanDomain}/${normalizedPath}/`
-	}
-	return `https://${owner}.github.io/${normalizedPath}/`
+	const host = customDomain
+		? customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '')
+		: `${owner}.github.io`
+	return normalizedPath ? `https://${host}/${normalizedPath}/` : `https://${host}/`
 }
 
 export async function findLocalUserSiteRepository(

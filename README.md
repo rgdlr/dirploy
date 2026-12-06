@@ -47,11 +47,13 @@ npx dirploy ./dist --path my-project
 ```text
 dirploy [source] [options]
 dirploy init [options]
+dirploy index [options]
 ```
 
 ### Commands
 
 * `init`: Creates a `dirploy.config.json` prefilled with inferred defaults for your repository.
+* `index`: Regenerates the root `index.html` listing all available deployed paths.
 
 ### Options
 
@@ -69,8 +71,8 @@ Options:
   --domain, --cname <domain> Custom domain for public site URL (auto-detected from CNAME if present)
   --exclude <patterns>       Comma-separated patterns to exclude from deployment (e.g. "*.map,.DS_Store")
   --no-clean                 Do not remove existing files in destination directory
-  --nojekyll                 Create .nojekyll at repository root if missing
-  --index                    Generate an index.html at repository root listing all paths
+  --no-jekyll                Create .nojekyll at repository root if missing
+  --no-index                 Exclude this path from the generated root index.html
   --dry-run                  Calculate and display changes without committing or pushing
   --force                    Allow potentially destructive operations explicitly (e.g. overwrite in init)
   -h, --help                 Display help
