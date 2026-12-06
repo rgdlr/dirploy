@@ -1,6 +1,7 @@
 import { existsSync, promises as fs, readdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DirployError } from '../errors.js'
 import {
 	assertSafeDestinationInsideRepository,
 	detectSubpathAssetWarnings,
@@ -14,6 +15,7 @@ import {
 	getGitRemoteUrl,
 	parseGitHubUrl,
 } from '../github/resolver.js'
+import { discoverPathEntries, generateIndexHtml, isDirployGeneratedIndex } from './index-page.js'
 import { type DirectorySynchronizer, SafeDirectorySynchronizer } from './synchronizer.js'
 
 export interface DeploymentOptions {
@@ -29,6 +31,8 @@ export interface DeploymentOptions {
 	clean?: boolean
 	exclude?: string[]
 	nojekyll?: boolean
+	index?: boolean
+	force?: boolean
 	ssh?: boolean
 	maxRetries?: number
 	gitClient?: GitClient
@@ -65,6 +69,8 @@ export interface DeploymentPlan {
 	clean: boolean
 	exclude: string[]
 	nojekyll: boolean
+	index: boolean
+	force: boolean
 }
 
 function hasLocalSshConfig(): boolean {
@@ -186,6 +192,8 @@ export async function createDeploymentPlan(
 		clean: options.clean !== false,
 		exclude: options.exclude || [],
 		nojekyll: Boolean(options.nojekyll),
+		index: Boolean(options.index),
+		force: Boolean(options.force),
 	}
 }
 
@@ -206,10 +214,12 @@ export async function deploy(options: DeploymentOptions): Promise<DeploymentResu
 
 			const cnamePath = path.join(managedRepo.path, 'CNAME')
 			let finalSiteUrl = plan.siteUrl
-			if (!plan.customDomain) {
+			let effectiveDomain = plan.customDomain
+			if (!effectiveDomain) {
 				const cnameContent = await fs.readFile(cnamePath, 'utf-8').catch(() => null)
 				if (cnameContent?.trim()) {
-					finalSiteUrl = buildSiteUrl(plan.owner, plan.destinationPath, cnameContent.trim())
+					effectiveDomain = cnameContent.trim()
+					finalSiteUrl = buildSiteUrl(plan.owner, plan.destinationPath, effectiveDomain)
 				}
 			}
 
@@ -237,6 +247,25 @@ export async function deploy(options: DeploymentOptions): Promise<DeploymentResu
 				clean: plan.clean,
 				exclude: plan.exclude,
 			})
+
+			if (plan.index) {
+				const rootIndexPath = path.join(managedRepo.path, 'index.html')
+				const existingRootIndex = await fs.readFile(rootIndexPath, 'utf-8').catch(() => null)
+				if (existingRootIndex !== null && !isDirployGeneratedIndex(existingRootIndex)) {
+					if (!plan.force) {
+						throw new DirployError(
+							'A custom index.html already exists at the repository root.\nUse --force to overwrite it.',
+							'DEPLOYMENT_FAILED',
+						)
+					}
+					options.onWarning?.('Overwriting existing custom root index.html.')
+				}
+
+				const pathEntries = await discoverPathEntries(managedRepo.path)
+				const siteTitle = effectiveDomain || `${plan.owner}.github.io`
+				const indexHtml = generateIndexHtml(pathEntries, { title: siteTitle })
+				await fs.writeFile(rootIndexPath, indexHtml, 'utf-8')
+			}
 
 			const status = await git.status()
 

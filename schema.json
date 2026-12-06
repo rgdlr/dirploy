@@ -59,6 +59,11 @@
 			"description": "Create .nojekyll in repository root if missing to prevent Jekyll processing",
 			"default": false
 		},
+		"index": {
+			"type": "boolean",
+			"description": "Generate an index.html page at the repository root listing all available paths",
+			"default": false
+		},
 		"ssh": {
 			"type": "boolean",
 			"description": "Use SSH instead of HTTPS for Git operations"

@@ -15,6 +15,7 @@ export interface DirployConfig {
 	exclude?: string[]
 	clean?: boolean
 	nojekyll?: boolean
+	index?: boolean
 	ssh?: boolean
 }
 

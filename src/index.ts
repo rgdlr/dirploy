@@ -12,6 +12,13 @@ export {
 	deploy,
 } from './deployment/deploy.js'
 export {
+	discoverDeployedPaths,
+	discoverPathEntries,
+	generateIndexHtml,
+	type IndexPageOptions,
+	type PathEntry,
+} from './deployment/index-page.js'
+export {
 	type DirectorySynchronizer,
 	SafeDirectorySynchronizer,
 } from './deployment/synchronizer.js'

@@ -55,6 +55,7 @@ Options:
   --exclude <patterns>       Comma-separated patterns to exclude from deployment
   --no-clean                 Do not remove existing files in destination directory
   --nojekyll                 Create .nojekyll at repository root if missing
+  --index                    Generate an index.html at repository root listing all paths
   --ssh                      Use SSH protocol (git@github.com) for Git operations
   --no-ssh                   Use HTTPS protocol instead of SSH
   --dry-run                  Calculate and display deployment without modifying destination
@@ -81,6 +82,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 		'no-clean'?: boolean
 		exclude?: string
 		nojekyll?: boolean
+		index?: boolean
 		ssh?: boolean
 		'no-ssh'?: boolean
 		'dry-run'?: boolean
@@ -105,6 +107,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 				'no-clean': { type: 'boolean' },
 				exclude: { type: 'string' },
 				nojekyll: { type: 'boolean' },
+				index: { type: 'boolean' },
 				ssh: { type: 'boolean' },
 				'no-ssh': { type: 'boolean' },
 				'dry-run': { type: 'boolean' },
@@ -200,6 +203,7 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 		}
 
 		const nojekyll = values.nojekyll ?? config?.nojekyll ?? false
+		const index = values.index ?? config?.index ?? false
 
 		let ssh: boolean | undefined
 		if (values['no-ssh']) {
@@ -226,6 +230,8 @@ export async function runCli(argv: string[] = process.argv): Promise<number> {
 			clean,
 			exclude,
 			nojekyll,
+			index,
+			force: Boolean(values.force),
 			ssh,
 			dryRun: Boolean(values['dry-run']),
 			onWarning: (warning) => {
