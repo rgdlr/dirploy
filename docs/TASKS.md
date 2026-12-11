@@ -200,6 +200,8 @@ Prevent contributor confusion, catch environment-specific regressions early, and
   - Run verification jobs across `[20, 22]` to ensure full compliance with `"engines": { "node": ">=20.0.0" }`.
 - [ ] Document installing `@changesets/bot` GitHub App to automatically comment on pull requests missing a changeset.
 - [ ] Add `npm audit --omit=dev` step in CI to guard against compromised devDependencies.
+- [ ] Run `npm run lint` in `.husky/pre-push` (`npm run lint && npm run typecheck && npm test`) so Biome lint/format errors block pushes locally before reaching CI.
+- [ ] Align `paths:` triggers in `.github/workflows/release.yml` (include `site/**` or remove restrictive path filtering) so Release PRs stay up to date when `site/` fixes land on `main`.
 
 ---
 
