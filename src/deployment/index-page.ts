@@ -167,11 +167,37 @@ function encodeRelativePath(relativePath: string): string {
 		.join('/')
 }
 
+function isSafeIconUrl(url: string): boolean {
+	const trimmed = url.trim()
+	if (!trimmed) {
+		return false
+	}
+	if (/^(?:javascript|vbscript):/i.test(trimmed)) {
+		return false
+	}
+	if (
+		/^data:/i.test(trimmed) &&
+		!/^data:image\/(?:png|jpeg|gif|webp|svg\+xml|x-icon|vnd\.microsoft\.icon)[;,]/i.test(trimmed)
+	) {
+		return false
+	}
+	return true
+}
+
 const FALLBACK_ICON_SVG =
-	'<svg class="icon fallback" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z"/></svg>'
+	'<svg class="icon fallback" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z"/></svg>'
 
 const SEARCH_ICON_SVG =
-	'<svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>'
+	'<svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>'
+
+const CLEAR_ICON_SVG =
+	'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
+
+const EMPTY_ICON_SVG =
+	'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>'
+
+const FAVICON_DATA_URI =
+	"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%231d1d1f'/%3E%3Cpath d='M7 8h5l2 2h3a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z' stroke='%23ffffff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='17.5' cy='6.5' r='2' fill='%235856d6'/%3E%3C/svg%3E"
 
 /**
  * Generates a deterministic, language-agnostic HTML index page listing all deployed paths.
@@ -185,13 +211,15 @@ export function generateIndexHtml(
 	)
 
 	const title = escapeHtml(options.title?.trim() || '/')
+	const totalCount = normalized.length
 
 	const listItems = normalized
 		.map((entry) => {
 			const href = `./${encodeRelativePath(entry.path)}/`
 			const label = escapeHtml(entry.path)
-			const iconMarkup = entry.favicon
-				? `<img class="icon" src="${escapeHtml(entry.favicon)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='block'">${FALLBACK_ICON_SVG.replace('class="icon fallback"', 'class="icon fallback" style="display:none"')}`
+			const safeFavicon = entry.favicon && isSafeIconUrl(entry.favicon) ? entry.favicon : undefined
+			const iconMarkup = safeFavicon
+				? `<img class="icon" src="${escapeHtml(safeFavicon)}" alt="" width="20" height="20" loading="lazy" decoding="async">${FALLBACK_ICON_SVG.replace('class="icon fallback"', 'class="icon fallback" hidden')}`
 				: FALLBACK_ICON_SVG
 
 			return `\t\t\t<li data-path="${label}"><a href="${href}">${iconMarkup}<span class="path">${label}</span><span class="arrow" aria-hidden="true">&rarr;</span></a></li>`
@@ -200,116 +228,224 @@ export function generateIndexHtml(
 
 	return `<!DOCTYPE html>
 ${DIRPLOY_INDEX_MARKER}
-<html>
+<html lang="en">
 <head>
 	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+	<link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}">
 	<title>${title}</title>
 	<style>
 		:root {
 			color-scheme: light dark;
+			--container-sm: 720px;
+			--gutter-mobile: 16px;
+			--gutter-desktop: 24px;
 			--bg: #ffffff;
-			--fg: #111827;
-			--muted: #6b7280;
-			--border: #e5e7eb;
-			--surface: #f9fafb;
-			--accent: #2563eb;
+			--surface: #f5f5f7;
+			--surface-glass: rgba(255, 255, 255, 0.82);
+			--ink: #1d1d1f;
+			--ink-secondary: #6e6e73;
+			--ink-tertiary: #8e8e93;
+			--hairline: rgba(0, 0, 0, 0.08);
+			--hairline-strong: rgba(0, 0, 0, 0.14);
+			--accent-fg: #5856d6;
+			--ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+			--radius-sm: 10px;
+			--space-2: 8px;
+			--space-3: 12px;
+			--space-4: 16px;
+			--space-5: 24px;
+			--space-6: 32px;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root {
-				--bg: #0f172a;
-				--fg: #f1f5f9;
-				--muted: #94a3b8;
-				--border: #1e293b;
-				--surface: #1e293b;
-				--accent: #60a5fa;
+				--bg: #000000;
+				--surface: #1c1c1e;
+				--surface-glass: rgba(28, 28, 30, 0.82);
+				--ink: #f5f5f7;
+				--ink-secondary: #98989d;
+				--ink-tertiary: #7c7c80;
+				--hairline: rgba(255, 255, 255, 0.1);
+				--hairline-strong: rgba(255, 255, 255, 0.18);
+				--accent-fg: #8b89ff;
 			}
 		}
-		* { box-sizing: border-box; }
+		*, *::before, *::after {
+			box-sizing: border-box;
+		}
 		body {
 			margin: 0;
-			padding: 0 1.25rem 2.5rem;
-			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-			background: var(--bg);
-			color: var(--fg);
+			min-height: 100dvh;
+			padding-bottom: max(var(--space-6), env(safe-area-inset-bottom));
+			font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 			line-height: 1.5;
+			color: var(--ink);
+			background: var(--bg);
+			-webkit-font-smoothing: antialiased;
+			-moz-osx-font-smoothing: grayscale;
 		}
-		main {
-			max-width: 600px;
-			margin: 0 auto;
+		.container {
+			width: 100%;
+			max-width: var(--container-sm);
+			margin-inline: auto;
+			padding-inline: var(--gutter-mobile);
 		}
-		.search-box {
+		@media (min-width: 768px) {
+			.container {
+				padding-inline: var(--gutter-desktop);
+			}
+		}
+		.site-header {
 			position: sticky;
 			top: 0;
-			z-index: 10;
-			background: var(--bg);
-			padding: 2rem 0 0.75rem;
+			z-index: 20;
+			padding-block: var(--space-4);
+			background: var(--surface-glass);
+			backdrop-filter: saturate(180%) blur(20px);
+			-webkit-backdrop-filter: saturate(180%) blur(20px);
+			border-bottom: 1px solid var(--hairline);
 		}
-		.search-input-wrap {
+		.search-wrap {
 			position: relative;
+			display: flex;
+			align-items: center;
 		}
 		.search-icon {
 			position: absolute;
-			left: 0.85rem;
-			top: 50%;
-			transform: translateY(-50%);
+			left: 14px;
 			width: 16px;
 			height: 16px;
-			color: var(--muted);
+			color: var(--ink-tertiary);
 			pointer-events: none;
 		}
 		#search {
 			width: 100%;
-			padding: 0.65rem 0.9rem 0.65rem 2.4rem;
+			min-height: 44px;
+			padding: 10px 76px 10px 40px;
 			font-size: 16px;
 			font-family: inherit;
-			color: var(--fg);
+			color: var(--ink);
+			background: var(--surface);
+			border: 1px solid var(--hairline);
+			border-radius: var(--radius-sm);
+			transition: border-color 0.2s ease, background-color 0.2s ease;
+			appearance: none;
+		}
+		#search::-webkit-search-cancel-button {
+			-webkit-appearance: none;
+		}
+		#search::placeholder {
+			color: var(--ink-tertiary);
+		}
+		#search:hover {
+			border-color: var(--hairline-strong);
+		}
+		#search:focus-visible {
+			outline: 2px solid var(--accent-fg);
+			outline-offset: 2px;
+			border-color: var(--accent-fg);
 			background: var(--bg);
-			border: 1px solid var(--border);
+		}
+		.search-actions {
+			position: absolute;
+			right: 8px;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+		}
+		.search-clear {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 32px;
+			height: 32px;
+			padding: 0;
+			border: 0;
 			border-radius: 8px;
-			outline: none;
-			transition: border-color 0.15s ease;
+			background: transparent;
+			color: var(--ink-secondary);
+			cursor: pointer;
+			transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s var(--ease-spring);
 		}
-		#search:focus {
-			border-color: var(--accent);
+		.search-clear:hover {
+			background: var(--hairline);
+			color: var(--ink);
 		}
-		ul {
+		.search-clear:active {
+			transform: scale(0.94);
+		}
+		.search-clear:focus-visible {
+			outline: 2px solid var(--accent-fg);
+			outline-offset: 2px;
+		}
+		.search-clear[hidden] {
+			display: none;
+		}
+		.search-count {
+			min-width: 24px;
+			padding-inline: 6px;
+			font-size: 0.75rem;
+			font-weight: 500;
+			font-variant-numeric: tabular-nums;
+			text-align: right;
+			color: var(--ink-secondary);
+			pointer-events: none;
+		}
+		main {
+			padding-top: var(--space-3);
+		}
+		.path-list {
 			list-style: none;
 			padding: 0;
 			margin: 0;
-			border: 1px solid var(--border);
-			border-radius: 8px;
-			overflow: hidden;
 		}
-		li + li {
-			border-top: 1px solid var(--border);
+		.path-list li {
+			border-bottom: 1px solid var(--hairline);
 		}
-		li[hidden] {
+		.path-list li[hidden] {
 			display: none;
 		}
-		li a {
+		.path-list a {
 			display: flex;
 			align-items: center;
-			gap: 0.75rem;
-			padding: 0.75rem 1rem;
-			color: inherit;
+			gap: var(--space-3);
+			min-height: 44px;
+			padding: var(--space-3) var(--space-2);
+			color: var(--ink);
 			text-decoration: none;
 			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-			font-size: 0.925rem;
+			font-size: 0.9375rem;
+			border-radius: var(--radius-sm);
+			transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s var(--ease-spring);
 		}
-		li a:hover {
+		.path-list a:hover {
 			background: var(--surface);
-			color: var(--accent);
+			color: var(--accent-fg);
+		}
+		.path-list a:active {
+			transform: scale(0.99);
+		}
+		.path-list a:focus-visible {
+			outline: 2px solid var(--accent-fg);
+			outline-offset: 2px;
+			background: var(--surface);
+			color: var(--accent-fg);
 		}
 		.icon {
-			width: 18px;
-			height: 18px;
+			width: 20px;
+			height: 20px;
 			flex-shrink: 0;
-			border-radius: 3px;
+			border-radius: 4px;
 			object-fit: contain;
 		}
+		.icon[hidden] {
+			display: none;
+		}
 		.icon.fallback {
-			color: var(--muted);
+			color: var(--ink-tertiary);
 		}
 		.path {
 			flex: 1;
@@ -319,34 +455,104 @@ ${DIRPLOY_INDEX_MARKER}
 			white-space: nowrap;
 		}
 		.arrow {
-			color: var(--muted);
+			color: var(--ink-tertiary);
 			flex-shrink: 0;
+			transition: transform 0.15s var(--ease-spring), color 0.2s ease;
 		}
-		li a:hover .arrow {
-			color: var(--accent);
+		.path-list a:hover .arrow,
+		.path-list a:focus-visible .arrow {
+			color: var(--accent-fg);
+			transform: translateX(2px);
+		}
+		.empty-state {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: var(--space-2);
+			padding: var(--space-6) var(--space-4);
+			color: var(--ink-tertiary);
+			font-size: 0.875rem;
+			font-variant-numeric: tabular-nums;
+		}
+		.empty-state[hidden] {
+			display: none;
+		}
+		@media (prefers-reduced-motion: reduce) {
+			*, *::before, *::after {
+				animation: none;
+				transition: none;
+				scroll-behavior: auto;
+			}
 		}
 	</style>
 </head>
 <body>
-	<main>
-		<div class="search-box">
-			<div class="search-input-wrap">
+	<header class="site-header">
+		<div class="container">
+			<div class="search-wrap">
 				${SEARCH_ICON_SVG}
-				<input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="Filter">
+				<input id="search" type="search" autocomplete="off" spellcheck="false" aria-label="Filter" placeholder="/">
+				<div class="search-actions">
+					<button id="search-clear" class="search-clear" type="button" aria-label="Clear" hidden>${CLEAR_ICON_SVG}</button>
+					<span id="search-count" class="search-count" aria-live="polite">${totalCount}</span>
+				</div>
 			</div>
 		</div>
-		<ul>
+	</header>
+	<main class="container">
+		<nav aria-label="Paths">
+			<ul class="path-list">
 ${listItems}
-		</ul>
+			</ul>
+		</nav>
+		<div id="empty-state" class="empty-state" role="status"${totalCount > 0 ? ' hidden' : ''}>
+			${EMPTY_ICON_SVG}
+			<span>0</span>
+		</div>
 	</main>
 	<script>
 		const input = document.getElementById('search');
+		const clearButton = document.getElementById('search-clear');
+		const countEl = document.getElementById('search-count');
+		const emptyState = document.getElementById('empty-state');
 		const items = Array.from(document.querySelectorAll('li[data-path]'));
-		input.addEventListener('input', () => {
-			const q = input.value.trim().toLowerCase();
+		const total = items.length;
+
+		function applyFilter() {
+			const raw = input.value;
+			const q = raw.trim().toLowerCase();
+			let visible = 0;
 			for (const item of items) {
-				item.hidden = q !== '' && !item.dataset.path.toLowerCase().includes(q);
+				const match = q === '' || item.dataset.path.toLowerCase().includes(q);
+				item.hidden = !match;
+				if (match) visible++;
 			}
+			clearButton.hidden = raw === '';
+			countEl.textContent = q === '' ? String(total) : visible + '/' + total;
+			emptyState.hidden = visible > 0;
+		}
+
+		function showFallback(img) {
+			img.hidden = true;
+			if (img.nextElementSibling) {
+				img.nextElementSibling.hidden = false;
+			}
+		}
+
+		for (const img of document.querySelectorAll('img.icon')) {
+			if (img.complete && img.naturalWidth === 0) {
+				showFallback(img);
+			} else {
+				img.addEventListener('error', () => showFallback(img));
+			}
+		}
+
+		input.addEventListener('input', applyFilter);
+		clearButton.addEventListener('click', () => {
+			input.value = '';
+			applyFilter();
+			input.focus();
 		});
 		document.addEventListener('keydown', (e) => {
 			if (e.key === '/' && document.activeElement !== input) {
@@ -354,7 +560,7 @@ ${listItems}
 				input.focus();
 			} else if (e.key === 'Escape' && document.activeElement === input) {
 				input.value = '';
-				input.dispatchEvent(new Event('input'));
+				applyFilter();
 				input.blur();
 			}
 		});
