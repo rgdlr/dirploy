@@ -72,6 +72,29 @@ describe('index page generation', () => {
 				{ path: 'app-root-href', favicon: './app-root-href/favicon.png' },
 			])
 		})
+
+		it('extracts title, description, and ogImage metadata with relative path resolution', async () => {
+			await fs.mkdir(path.join(tempDir, 'docs'), { recursive: true })
+			await fs.writeFile(
+				path.join(tempDir, 'docs', 'index.html'),
+				`<head>
+					<title>Fallback Title</title>
+					<meta property="og:title" content="Docs &amp; Guides">
+					<meta name="description" content="Complete reference &mdash; fast &amp; minimal.">
+					<meta property="og:image" content="./banner.jpg">
+				</head>`,
+			)
+
+			const entries = await discoverPathEntries(tempDir)
+			expect(entries).toEqual([
+				{
+					path: 'docs',
+					title: 'Docs & Guides',
+					description: 'Complete reference — fast & minimal.',
+					ogImage: './docs/banner.jpg',
+				},
+			])
+		})
 	})
 
 	describe('generateIndexHtml', () => {
@@ -116,6 +139,41 @@ describe('index page generation', () => {
 			expect(html).toContain('src="data:image/png;base64,AAAA"')
 			expect(html).not.toContain('javascript:alert(1)')
 			expect(html).not.toContain('data:text/html')
+		})
+
+		it('renders expandable metadata panel with ogImage, title, and description in order', () => {
+			const html = generateIndexHtml([
+				{
+					path: 'dirploy',
+					title: 'Dirploy — Publish static builds',
+					description: 'Isolated GitHub Pages deployments.',
+					ogImage: './dirploy/banner.jpg',
+				},
+				{
+					path: 'plain-app',
+				},
+				{
+					path: 'unsafe-img',
+					title: 'Safe Title',
+					ogImage: 'javascript:alert(1)',
+				},
+			])
+
+			expect(html).toContain('class="meta-toggle"')
+			expect(html).toContain('aria-controls="meta-0"')
+			expect(html).toContain('id="meta-0" class="meta-panel" hidden')
+			const imageIdx = html.indexOf('data-src="./dirploy/banner.jpg"')
+			const titleIdx = html.indexOf('<p class="meta-title">Dirploy — Publish static builds</p>')
+			const descIdx = html.indexOf('<p class="meta-desc">Isolated GitHub Pages deployments.</p>')
+			expect(imageIdx).toBeGreaterThan(-1)
+			expect(titleIdx).toBeGreaterThan(imageIdx)
+			expect(descIdx).toBeGreaterThan(titleIdx)
+
+			expect(html).toContain(
+				'data-search="dirploy dirploy — publish static builds isolated github pages deployments."',
+			)
+			expect(html).not.toContain('aria-controls="meta-1"')
+			expect(html).not.toContain('javascript:alert(1)')
 		})
 
 		it('is deterministic across repeated calls', () => {
