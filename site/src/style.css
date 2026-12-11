@@ -56,6 +56,33 @@ body {
 	-moz-osx-font-smoothing: grayscale;
 }
 
+body::before {
+	content: "";
+	position: fixed;
+	inset: 0 0 auto;
+	height: 900px;
+	background: radial-gradient(
+		min(120vw, 860px) min(120vw, 860px) at 50% 0%,
+		var(--accent),
+		transparent 72%
+	);
+	opacity: 0.16;
+	pointer-events: none;
+	z-index: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+	body::before {
+		opacity: 0.22;
+	}
+}
+
+main,
+.site-footer {
+	position: relative;
+	z-index: 1;
+}
+
 :focus-visible {
 	outline: 2px solid var(--accent-fg);
 	outline-offset: 2px;
@@ -516,6 +543,38 @@ h2 {
 	color: var(--ink);
 }
 
+.table-wrap {
+	overflow-x: auto;
+}
+
+.reference-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.9375rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.reference-table th,
+.reference-table td {
+	padding: 14px 16px 14px 0;
+	text-align: left;
+	border-bottom: 1px solid var(--hairline);
+	vertical-align: top;
+}
+
+.reference-table th {
+	font-weight: 600;
+	color: var(--ink-secondary);
+	font-size: 0.8125rem;
+}
+
+.reference-table code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 0.85em;
+	color: var(--ink);
+	white-space: nowrap;
+}
+
 .faq-list details {
 	border-top: 1px solid var(--hairline);
 	padding-block: 18px;
@@ -561,22 +620,48 @@ h2 {
 
 .site-footer {
 	border-top: 1px solid var(--hairline);
-	padding-block: 36px;
+	padding-top: 40px;
+	padding-bottom: max(36px, env(safe-area-inset-bottom));
 	font-size: 0.875rem;
 	color: var(--ink-secondary);
 }
 
-.footer-inner {
+.footer-top {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px 24px;
+	gap: 16px 24px;
+	padding-bottom: 24px;
+	border-bottom: 1px solid var(--hairline);
+}
+
+.footer-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.footer-version {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	font-size: 0.8125rem;
+	font-weight: 500;
+	color: var(--ink-secondary);
+	text-decoration: none;
+}
+
+.footer-version:hover {
+	color: var(--ink);
 }
 
 .footer-links {
 	display: flex;
-	gap: 16px;
+	flex-wrap: wrap;
+	gap: 8px 20px;
 }
 
 .footer-links a {
@@ -589,6 +674,15 @@ h2 {
 
 .footer-links a:hover {
 	color: var(--ink);
+}
+
+.footer-bottom {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 8px 24px;
+	padding-top: 20px;
+	font-size: 0.8125rem;
 }
 
 .sr-only {
