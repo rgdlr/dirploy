@@ -52,7 +52,11 @@ if (menuToggle && siteMenu) {
 	})
 
 	document.addEventListener('click', (event) => {
-		if (!siteMenu.hidden && !siteMenu.contains(event.target) && !menuToggle.contains(event.target)) {
+		if (
+			!siteMenu.hidden &&
+			!siteMenu.contains(event.target) &&
+			!menuToggle.contains(event.target)
+		) {
 			closeMenu()
 		}
 	})
