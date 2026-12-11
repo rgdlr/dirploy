@@ -1,5 +1,11 @@
 # dirploy
 
+## 0.3.0
+
+### Minor Changes
+
+- 38d4fdc: Apply zenkit UI, UX, accessibility, and security improvements to the generated root `index.html`, and add expandable metadata preview panels (`og:image`, `title`, `description`) with combined search filtering.
+
 ## 0.2.0
 
 ### Minor Changes
