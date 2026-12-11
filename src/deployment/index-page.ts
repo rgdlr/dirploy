@@ -4,6 +4,9 @@ import path from 'node:path'
 export interface PathEntry {
 	path: string
 	favicon?: string
+	title?: string
+	description?: string
+	ogImage?: string
 }
 
 export interface IndexPageOptions {
@@ -39,20 +42,39 @@ async function fileExists(filePath: string): Promise<boolean> {
 		.catch(() => false)
 }
 
+function extractTagAttribute(tag: string, attrName: string): string | undefined {
+	const regex = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
+	const match = tag.match(regex)
+	const value = match?.[1] ?? match?.[2] ?? match?.[3]
+	return value?.trim()
+}
+
+function decodeHtmlEntities(value: string): string {
+	return value
+		.replace(/&amp;/gi, '&')
+		.replace(/&lt;/gi, '<')
+		.replace(/&gt;/gi, '>')
+		.replace(/&quot;/gi, '"')
+		.replace(/&#39;|&apos;/gi, "'")
+		.replace(/&mdash;/gi, '—')
+		.replace(/&ndash;/gi, '–')
+		.replace(/&nbsp;/gi, ' ')
+		.replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+		.replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+}
+
 function extractIconHrefFromHtml(html: string): string | undefined {
 	const linkRegex = /<link\b[^>]*>/gi
 	let fallbackHref: string | undefined
 
 	for (const match of html.matchAll(linkRegex)) {
 		const tag = match[0]
-		const relMatch = tag.match(/\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
-		const rel = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '').toLowerCase()
+		const rel = (extractTagAttribute(tag, 'rel') ?? '').toLowerCase()
 		if (!rel.split(/\s+/).some((token) => token === 'icon' || token === 'apple-touch-icon')) {
 			continue
 		}
 
-		const hrefMatch = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
-		const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').trim()
+		const href = extractTagAttribute(tag, 'href')
 		if (!href || /^(?:javascript|vbscript):/i.test(href)) {
 			continue
 		}
@@ -68,11 +90,93 @@ function extractIconHrefFromHtml(html: string): string | undefined {
 	return fallbackHref
 }
 
-async function resolveFaviconForPath(
+function extractPageMetadata(html: string): {
+	title?: string
+	description?: string
+	ogImage?: string
+} {
+	let ogTitle: string | undefined
+	let metaDescription: string | undefined
+	let ogDescription: string | undefined
+	let ogImage: string | undefined
+	let twitterImage: string | undefined
+
+	for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+		const tag = match[0]
+		const content = extractTagAttribute(tag, 'content')
+		if (!content) {
+			continue
+		}
+
+		const property = (extractTagAttribute(tag, 'property') ?? '').toLowerCase()
+		const name = (extractTagAttribute(tag, 'name') ?? '').toLowerCase()
+		const key = property || name
+
+		if (key === 'og:title' && !ogTitle) {
+			ogTitle = decodeHtmlEntities(content).replace(/\s+/g, ' ').trim()
+		} else if (key === 'description' && !metaDescription) {
+			metaDescription = decodeHtmlEntities(content).replace(/\s+/g, ' ').trim()
+		} else if (key === 'og:description' && !ogDescription) {
+			ogDescription = decodeHtmlEntities(content).replace(/\s+/g, ' ').trim()
+		} else if (key === 'og:image' && !ogImage) {
+			ogImage = decodeHtmlEntities(content)
+		} else if (key === 'twitter:image' && !twitterImage) {
+			twitterImage = decodeHtmlEntities(content)
+		}
+	}
+
+	const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)
+	const docTitle = titleMatch?.[1]
+		? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim()
+		: undefined
+
+	const title = ogTitle || docTitle || undefined
+	const description = metaDescription || ogDescription || undefined
+	const resolvedImage = ogImage || twitterImage || undefined
+
+	return {
+		...(title ? { title } : {}),
+		...(description ? { description } : {}),
+		...(resolvedImage ? { ogImage: resolvedImage } : {}),
+	}
+}
+
+async function resolveAssetUrl(
 	repositoryRoot: string,
 	deployedPath: string,
+	rawUrl: string,
 ): Promise<string | undefined> {
 	const dirPath = path.join(repositoryRoot, deployedPath)
+	if (!isSafeIconUrl(rawUrl)) {
+		return undefined
+	}
+
+	if (/^(?:https?:|data:|\/\/)/i.test(rawUrl)) {
+		return rawUrl
+	}
+
+	if (rawUrl.startsWith('/')) {
+		const cleanRootRelative = rawUrl.replace(/^\/+/, '')
+		if (await fileExists(path.join(repositoryRoot, cleanRootRelative))) {
+			return `./${cleanRootRelative}`
+		}
+		if (await fileExists(path.join(dirPath, cleanRootRelative))) {
+			return `./${deployedPath}/${cleanRootRelative}`
+		}
+		return `./${cleanRootRelative}`
+	}
+
+	const joined = path.posix.normalize(`${deployedPath}/${rawUrl.replace(/^\.\//, '')}`)
+	if (!joined.startsWith('..')) {
+		return `./${joined}`
+	}
+
+	return undefined
+}
+
+async function resolvePathEntry(repositoryRoot: string, deployedPath: string): Promise<PathEntry> {
+	const dirPath = path.join(repositoryRoot, deployedPath)
+	const entry: PathEntry = { path: deployedPath }
 
 	for (const indexName of ['index.html', 'index.htm']) {
 		const indexPath = path.join(dirPath, indexName)
@@ -83,36 +187,38 @@ async function resolveFaviconForPath(
 
 		const rawHref = extractIconHrefFromHtml(html)
 		if (rawHref) {
-			if (/^(?:https?:|data:|\/\/)/i.test(rawHref)) {
-				return rawHref
+			const resolvedFavicon = await resolveAssetUrl(repositoryRoot, deployedPath, rawHref)
+			if (resolvedFavicon) {
+				entry.favicon = resolvedFavicon
 			}
+		}
 
-			if (rawHref.startsWith('/')) {
-				const cleanRootRelative = rawHref.replace(/^\/+/, '')
-				if (await fileExists(path.join(repositoryRoot, cleanRootRelative))) {
-					return `./${cleanRootRelative}`
-				}
-				if (await fileExists(path.join(dirPath, cleanRootRelative))) {
-					return `./${deployedPath}/${cleanRootRelative}`
-				}
-				return `./${cleanRootRelative}`
-			}
-
-			const joined = path.posix.normalize(`${deployedPath}/${rawHref.replace(/^\.\//, '')}`)
-			if (!joined.startsWith('..')) {
-				return `./${joined}`
+		const meta = extractPageMetadata(html)
+		if (meta.title) {
+			entry.title = meta.title
+		}
+		if (meta.description) {
+			entry.description = meta.description
+		}
+		if (meta.ogImage) {
+			const resolvedImage = await resolveAssetUrl(repositoryRoot, deployedPath, meta.ogImage)
+			if (resolvedImage) {
+				entry.ogImage = resolvedImage
 			}
 		}
 		break
 	}
 
-	for (const defaultIcon of ['favicon.svg', 'favicon.png', 'favicon.ico']) {
-		if (await fileExists(path.join(dirPath, defaultIcon))) {
-			return `./${deployedPath}/${defaultIcon}`
+	if (!entry.favicon) {
+		for (const defaultIcon of ['favicon.svg', 'favicon.png', 'favicon.ico']) {
+			if (await fileExists(path.join(dirPath, defaultIcon))) {
+				entry.favicon = `./${deployedPath}/${defaultIcon}`
+				break
+			}
 		}
 	}
 
-	return undefined
+	return entry
 }
 
 /**
@@ -139,16 +245,11 @@ export async function discoverDeployedPaths(repositoryRoot: string): Promise<str
 }
 
 /**
- * Discovers deployed site paths along with their extracted favicon URLs.
+ * Discovers deployed site paths along with their extracted favicon and page metadata.
  */
 export async function discoverPathEntries(repositoryRoot: string): Promise<PathEntry[]> {
 	const paths = await discoverDeployedPaths(repositoryRoot)
-	return Promise.all(
-		paths.map(async (p) => {
-			const favicon = await resolveFaviconForPath(repositoryRoot, p)
-			return favicon ? { path: p, favicon } : { path: p }
-		}),
-	)
+	return Promise.all(paths.map((p) => resolvePathEntry(repositoryRoot, p)))
 }
 
 function escapeHtml(value: string): string {
@@ -196,6 +297,9 @@ const CLEAR_ICON_SVG =
 const EMPTY_ICON_SVG =
 	'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>'
 
+const CHEVRON_ICON_SVG =
+	'<svg class="chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>'
+
 const FAVICON_DATA_URI =
 	"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%231d1d1f'/%3E%3Cpath d='M7 8h5l2 2h3a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z' stroke='%23ffffff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='17.5' cy='6.5' r='2' fill='%235856d6'/%3E%3C/svg%3E"
 
@@ -214,7 +318,7 @@ export function generateIndexHtml(
 	const totalCount = normalized.length
 
 	const listItems = normalized
-		.map((entry) => {
+		.map((entry, index) => {
 			const href = `./${encodeRelativePath(entry.path)}/`
 			const label = escapeHtml(entry.path)
 			const safeFavicon = entry.favicon && isSafeIconUrl(entry.favicon) ? entry.favicon : undefined
@@ -222,7 +326,30 @@ export function generateIndexHtml(
 				? `<img class="icon" src="${escapeHtml(safeFavicon)}" alt="" width="20" height="20" loading="lazy" decoding="async">${FALLBACK_ICON_SVG.replace('class="icon fallback"', 'class="icon fallback" hidden')}`
 				: FALLBACK_ICON_SVG
 
-			return `\t\t\t<li data-path="${label}"><a href="${href}">${iconMarkup}<span class="path">${label}</span><span class="arrow" aria-hidden="true">&rarr;</span></a></li>`
+			const safeOgImage = entry.ogImage && isSafeIconUrl(entry.ogImage) ? entry.ogImage : undefined
+			const hasMeta = Boolean(safeOgImage || entry.title || entry.description)
+			const searchParts = [entry.path, entry.title, entry.description].filter(Boolean)
+			const searchAttr =
+				searchParts.length > 1
+					? ` data-search="${escapeHtml(searchParts.join(' ').toLowerCase())}"`
+					: ''
+
+			const rowLink = `<a href="${href}">${iconMarkup}<span class="path">${label}</span></a>`
+			if (!hasMeta) {
+				return `\t\t\t<li data-path="${label}"><div class="path-row">${rowLink}</div></li>`
+			}
+
+			const panelId = `meta-${index}`
+			const toggleButton = `<button class="meta-toggle" type="button" aria-expanded="false" aria-controls="${panelId}" aria-label="${label}">${CHEVRON_ICON_SVG}</button>`
+			const imageMarkup = safeOgImage
+				? `<img class="meta-image" data-src="${escapeHtml(safeOgImage)}" alt="" width="1200" height="630" loading="lazy" decoding="async">`
+				: ''
+			const titleMarkup = entry.title ? `<p class="meta-title">${escapeHtml(entry.title)}</p>` : ''
+			const descMarkup = entry.description
+				? `<p class="meta-desc">${escapeHtml(entry.description)}</p>`
+				: ''
+
+			return `\t\t\t<li data-path="${label}"${searchAttr}><div class="path-row">${rowLink}${toggleButton}</div><div id="${panelId}" class="meta-panel" hidden>${imageMarkup}${titleMarkup}${descMarkup}</div></li>`
 		})
 		.join('\n')
 
@@ -408,7 +535,14 @@ ${DIRPLOY_INDEX_MARKER}
 		.path-list li[hidden] {
 			display: none;
 		}
+		.path-row {
+			display: flex;
+			align-items: center;
+			gap: var(--space-2);
+		}
 		.path-list a {
+			flex: 1;
+			min-width: 0;
 			display: flex;
 			align-items: center;
 			gap: var(--space-3);
@@ -420,6 +554,98 @@ ${DIRPLOY_INDEX_MARKER}
 			font-size: 0.9375rem;
 			border-radius: var(--radius-sm);
 			transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s var(--ease-spring);
+		}
+		.meta-toggle {
+			position: relative;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 44px;
+			height: 44px;
+			flex-shrink: 0;
+			margin-right: 2px;
+			padding: 0;
+			border: 0;
+			border-radius: var(--radius-sm);
+			background: transparent;
+			color: var(--ink-tertiary);
+			cursor: pointer;
+			transition: color 0.2s ease, transform 0.15s var(--ease-spring);
+		}
+		.meta-toggle::before {
+			content: "";
+			position: absolute;
+			inset: 6px;
+			border-radius: 8px;
+			background: transparent;
+			transition: background-color 0.2s ease;
+		}
+		.meta-toggle:hover {
+			color: var(--ink);
+		}
+		.meta-toggle:hover::before {
+			background: var(--surface);
+		}
+		.meta-toggle:active {
+			transform: scale(0.94);
+		}
+		.meta-toggle:focus-visible {
+			outline: 2px solid var(--accent-fg);
+			outline-offset: -4px;
+		}
+		.chevron {
+			position: relative;
+			transition: transform 0.2s var(--ease-spring);
+		}
+		.meta-toggle[aria-expanded="true"] {
+			color: var(--accent-fg);
+		}
+		.meta-toggle[aria-expanded="true"] .chevron {
+			transform: rotate(180deg);
+		}
+		.meta-panel {
+			display: flex;
+			flex-direction: column;
+			gap: var(--space-2);
+			padding: 0 var(--space-2) var(--space-4) calc(var(--space-2) + 20px + var(--space-3));
+		}
+		.meta-panel[hidden] {
+			display: none;
+		}
+		.meta-panel > * {
+			max-width: 480px;
+		}
+		.meta-image {
+			display: block;
+			width: 100%;
+			height: auto;
+			aspect-ratio: 1200 / 630;
+			object-fit: cover;
+			border-radius: var(--radius-sm);
+			border: 1px solid var(--hairline);
+			background: var(--surface);
+			margin-bottom: 4px;
+		}
+		.meta-image[hidden] {
+			display: none;
+		}
+		.meta-title {
+			margin: 0;
+			font-size: 1rem;
+			font-weight: 600;
+			line-height: 1.35;
+			letter-spacing: -0.015em;
+			color: var(--ink);
+		}
+		.meta-desc {
+			margin: 0;
+			font-size: 0.875rem;
+			line-height: 1.5;
+			color: var(--ink-secondary);
+			display: -webkit-box;
+			-webkit-line-clamp: 3;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
 		}
 		.path-list a:hover {
 			background: var(--surface);
@@ -453,16 +679,6 @@ ${DIRPLOY_INDEX_MARKER}
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
-		}
-		.arrow {
-			color: var(--ink-tertiary);
-			flex-shrink: 0;
-			transition: transform 0.15s var(--ease-spring), color 0.2s ease;
-		}
-		.path-list a:hover .arrow,
-		.path-list a:focus-visible .arrow {
-			color: var(--accent-fg);
-			transform: translateX(2px);
 		}
 		.empty-state {
 			display: flex;
@@ -524,13 +740,33 @@ ${listItems}
 			const q = raw.trim().toLowerCase();
 			let visible = 0;
 			for (const item of items) {
-				const match = q === '' || item.dataset.path.toLowerCase().includes(q);
+				const haystack = item.dataset.search || item.dataset.path.toLowerCase();
+				const match = q === '' || haystack.includes(q);
 				item.hidden = !match;
 				if (match) visible++;
 			}
 			clearButton.hidden = raw === '';
 			countEl.textContent = q === '' ? String(total) : visible + '/' + total;
 			emptyState.hidden = visible > 0;
+		}
+
+		for (const toggle of document.querySelectorAll('.meta-toggle')) {
+			toggle.addEventListener('click', () => {
+				const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+				if (!panel) return;
+				const expanded = toggle.getAttribute('aria-expanded') === 'true';
+				toggle.setAttribute('aria-expanded', String(!expanded));
+				panel.hidden = expanded;
+				if (!expanded) {
+					const img = panel.querySelector('.meta-image');
+					if (img && img.dataset.src && !img.src) {
+						img.addEventListener('error', () => {
+							img.hidden = true;
+						}, { once: true });
+						img.src = img.dataset.src;
+					}
+				}
+			});
 		}
 
 		function showFallback(img) {
