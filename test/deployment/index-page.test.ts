@@ -94,6 +94,30 @@ describe('index page generation', () => {
 			expect(html).toContain('<span class="path">my-&lt;script&gt;</span>')
 		})
 
+		it('applies zenkit layout tokens, metadata, accessible controls, and sanitizes unsafe favicons', () => {
+			const html = generateIndexHtml(
+				[
+					{ path: 'safe', favicon: 'data:image/png;base64,AAAA' },
+					{ path: 'xss', favicon: 'javascript:alert(1)' },
+					{ path: 'bad-data', favicon: 'data:text/html,<script>alert(1)</script>' },
+				],
+				{ title: 'example.com' },
+			)
+
+			expect(html).toContain('<html lang="en">')
+			expect(html).toContain('name="theme-color"')
+			expect(html).toContain('--container-sm: 720px;')
+			expect(html).toContain('min-height: 100dvh;')
+			expect(html).toContain('@media (prefers-reduced-motion: reduce)')
+			expect(html).toContain('id="search-clear"')
+			expect(html).toContain('id="search-count"')
+			expect(html).toContain('id="empty-state"')
+			expect(html).toContain('width="20" height="20"')
+			expect(html).toContain('src="data:image/png;base64,AAAA"')
+			expect(html).not.toContain('javascript:alert(1)')
+			expect(html).not.toContain('data:text/html')
+		})
+
 		it('is deterministic across repeated calls', () => {
 			const first = generateIndexHtml(['a', 'b'], { title: 'example.com' })
 			const second = generateIndexHtml(['a', 'b'], { title: 'example.com' })
